@@ -46,7 +46,7 @@ const uint32_t sampleTimeUs = 500; // desired sample time in us !!!! put in 3 hu
 // Robot configuration
 const float gear = 9.6;
 const float wheelRadius = 0.0315; // (m)
-const float wheelBase = 0.1420;
+const float wheelBase = 0.14;
 // before: const float wheelBase = 0.14;
 // pose values
 float distA = 0; // trip distance
@@ -72,15 +72,25 @@ float error_previous;
 float u_lead_previous;
 
 // acceleration limitation
-float acc_vel_lim = 3;                        // before: 3
-float acc_turnrate_lim = 5 * (wheelBase / 2); // before: 12;
+float acc_vel_lim = 0.8;                       // before: 3
+float acc_turnrate_lim = 11 * (wheelBase / 2); // before: 12;
 float acc_lim_vel_prev;
 float acc_vel_prev;
 float acc_lim_turnrate_prev;
 float acc_turnrate_prev;
 
+// for no stop
+float K_circle_corr = 60.0f;
+float end_speed = 0;
+float speed = 1.0f;          // speed everywhere
+float dist_rounded = 0.405f; // was 0.35 start the turn this far before each junction
+
 // for the circle
 bool circle;
+// FOR TEST
+float gyroOffset = 0;  // deg/s, averaged while the robot waits
+float headingGyro = 0; // heading from the gyro (rad)
+const float tauCorr = 0.15f;
 
 // use to limit the fwd speed, to stop at the right moment
 float remaining_dist_fwd;
@@ -310,6 +320,9 @@ void start()
   remaining_dist_fwd = 0;
 
   circle = false;
+
+  // Code for test
+  headingGyro = 0;
 }
 
 void stop(float after)
@@ -327,6 +340,9 @@ void stop(float after)
   endTime = time_sec + after;
 
   circle = false;
+
+  // for no stop
+  end_speed = 0;
 }
 
 void finished()
@@ -346,7 +362,6 @@ void finished()
 void sequenceFinal()
 {
   bool button;
-  static float circleStart = 0;
 
   switch (state)
   {
@@ -359,9 +374,9 @@ void sequenceFinal()
       remaining_dist_fwd = 0;
       desiredValue = 0;
       desiredHeading = 0;
-      endTime = time_sec + 0.50;
+      endTime = time_sec + 0.5;
       state = 10;
-      acc_turnrate_lim = 5 * (wheelBase / 2); // before: 12
+      acc_turnrate_lim = 11 * (wheelBase / 2);
 
       circle = false;
     }
@@ -372,76 +387,49 @@ void sequenceFinal()
     {
 
       remaining_dist_fwd = 1.0f - pose[0];
-      desiredValue = 1.0f;
+      end_speed = speed;
+      desiredValue = speed;
       // desiredValue = 0.65;
       //  endTime = time_sec + 1.5;
       state = 101;
     }
     break;
 
-  case 101:
-    remaining_dist_fwd = 1.0f - pose[0]; // driving forward
-    if (tol > fabsf(remaining_dist_fwd)) // set param to turn 72 degrees
+  case 101: // first straight, keep y = 0
+    desiredHeading = 0;
+    remaining_dist_fwd = (1.0f - dist_rounded) - pose[0];
+    if (tol > fabsf(remaining_dist_fwd)) // start the rounded corner 1
     {
       remaining_dist_fwd = 0;
-      desiredValue = 0.0f;
-      desiredHeading = -72.8;
-      endTime = time_sec + 1.0;
-      state = 102;
-    }
-
-    break;
-
-  case 102:                              // turn to reach -72
-    if (pose[1] <= -72.8f * PI / 180.0f) // set param for the circle
-    {
-      circleStart = pose[0];
-      desiredValue = 0.45f;
-      // desiredValue = 0.45;
-      remaining_dist_fwd = (2 * PI - 0.3 - (PI / 2 + pose[1])) * 0.5; // calculate the circunference we still need to drive before stopping
-      state = 103;
       circle = true;
+      state = 103;
     }
     break;
 
-  case 103: // Follow circle
+  case 103: // circle, steered from the position
   {
-    acc_turnrate_lim = 7 * (wheelBase / 2); // before: 12
-    float radius = 0.5f;
-    float distance = pose[0] - circleStart;
+    // distance x y to the circle center
+    float dx = pose[2] - (1 + sqrt(0.5 * 0.5 - 0.15 * 0.15));
+    float dy = pose[3] - 0.15f;
 
-    desiredHeading = -72.8f + distance / radius * 180.0f / PI;
-    remaining_dist_fwd = (2 * PI - 0.3 - (PI / 2 + pose[1])) * 0.5;
-    if (tol > fabsf(remaining_dist_fwd)) // set the param to turn the 180
+    float phi = atan2f(dy, dx) * 180.0f / PI + 90.0f;
+    float er = sqrt(dx * dx + dy * dy) - 0.5f; // > 0 when outside the circle (m)
+    desiredHeading = phi + K_circle_corr * er; // circle direction + correction
+
+    if (phi > 252.8f - dist_rounded / 0.5f * 180.0f / PI) // start the rounded corner 2
     {
-      acc_turnrate_lim = 5 * (wheelBase / 2); // before: 12
-      // desiredHeading = .0f;
-      desiredHeading = 180.0f;
-      desiredValue = 0.0f;
-      remaining_dist_fwd = 0.0f;
-      state = 104;
       circle = false;
+      end_speed = 0;
+      state = 105;
     }
   }
   break;
 
-  case 104:                             // turn to reach 180 degree
-    if (pose[1] <= 180.0 * PI / 180.0f) // set parameters to drive 1.5m
-    {
-      circleStart = pose[0];
-      desiredValue = 0 * 1.0f;
-      // desiredValue = 0.65;
-      remaining_dist_fwd = 0 * 1.5;
-      state = 105;
-    }
-    break;
-
-  case 105:                              // drive for 1.5m
-    if (tol > fabsf(remaining_dist_fwd)) // we stop
-    {
+  case 105:                              // return lane, keep y = 0.3, stop at x = -0.5
+    desiredHeading = 180.0f - 2.0f;      //+ 60.0f * (pose[3] - 0.30);
+    remaining_dist_fwd = pose[2] + 0.5f; //(current pos - (-0.5))
+    if (tol > remaining_dist_fwd)
       stop(0.5);
-    }
-    remaining_dist_fwd = circleStart + 1.5 - pose[0];
     break;
 
   default: // Finish sequence
@@ -450,7 +438,6 @@ void sequenceFinal()
     break;
   }
 }
-
 // float integrator(float current_in, float prev_integral, float previous_in)
 float control_tr_velLeft(float delta_vel_tr_limited)
 {
@@ -539,7 +526,7 @@ void controlUpdate()
 
   float velRef[2];
 
-  float speed_v_lim_stopTime = sqrtf(2 * 0.8 * acc_vel_lim * fabsf(remaining_dist_fwd)); // limit on the turnrate to be sure that we stop on time at the targeted heading
+  float speed_v_lim_stopTime = sqrtf(end_speed * end_speed + 2 * 0.8 * acc_vel_lim * fabsf(remaining_dist_fwd)); // limit on the turnrate to be sure that we stop on time at the targeted heading
   float desiredvalue_v = constrain(desiredValue, -speed_v_lim_stopTime, speed_v_lim_stopTime);
   float desired_base_vel = acceleration_limiter_vel(desiredvalue_v, acc_vel_lim); // in m/s
   velRef[0] = desired_base_vel - desired_delta_vel_tr;
@@ -647,10 +634,14 @@ void calcul_pose()
   // Integrate turn rate to calculate the robot's heading (rad).
   pose[1] = integrator(poseVel[1], pose[1], previous_poseVel[1]);
 
+  // code to test
+  float Ts = sampleTimeUs * 1e-6f;
+  headingGyro += (imu2.gyro[2] - gyroOffset) / cosf(22.0f * PI / 180.0f) * PI / 180.0f * Ts; // real heading (rad)
+  pose[1] += Ts / tauCorr * (headingGyro - pose[1]);                                         // pull encoder heading towards it
   // Calculate the velocity components along the fixed X and Y axes.
   // The robot's forward velocity is split into X and Y using its heading.
-  float xVel = cos(pose[1]) * poseVel[0];
-  float yVel = sin(pose[1]) * poseVel[0];
+  float xVel = cos(headingGyro) * poseVel[0]; // use to be pose[1]: see if better !!!!!!!!!!!!
+  float yVel = sin(headingGyro) * poseVel[0];
 
   // Integrate X and Y velocities to calculate the robot's position (m).
   // The previous X and Y velocities are needed for trapezoidal integration.
@@ -682,6 +673,10 @@ void loop(void)
       // read sensors
       imu2.tick();
       encoder.tick();
+
+      // CODE TO TEST
+      if (state == 0) // robot still: average the gyro offset (about 0.5 s)
+        gyroOffset = 0.999f * gyroOffset + 0.001f * imu2.gyro[2];
       // updatePose();
       sequenceFinal();
       // sequence_1m();
