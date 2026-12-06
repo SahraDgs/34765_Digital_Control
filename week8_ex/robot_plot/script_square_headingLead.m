@@ -7,7 +7,7 @@ wrad = 0.0315;
 % voltage
 dd_straight = load('data_exam_traj.log');
 
-N_straight = 2171 ;          % samples per run
+N_straight =  1448;          % samples per run
 run_straight = 1;
 d_straight = dd_straight((run_straight-1)*N_straight + (1:N_straight), :);
 
@@ -19,13 +19,15 @@ heading = d_straight(:, 19)*180/pi;
 x = d_straight(:, 20);
 y = d_straight(:, 21);
 
+vel = d_straight(:, 16);
+
 distance = d_straight(:, 18);
 
 %to check the slip
 w_enc = d_straight(:, 24);   %turn rate from the encoder (what we want)
 gyro_z = d_straight(:, 13);  %actual turn rate (what we actually get)
 
-gyro_z = gyro_z - mean(gyro_z(1:4));
+gyro_z = (gyro_z - mean(gyro_z(40:90)))/ cosd(22);
 vel_right = d_straight(:, 9) * wrad/gear;
 
 head_gyro = cumtrapz(t_straight, gyro_z);              % real heading (deg)
@@ -46,19 +48,38 @@ axis square
 
 figure('Position', [100 100 1200 450], 'Theme', 'light');   
 plot(t_straight, head_gyro, 'LineWidth', 1.5)
+hold on
+plot(t_straight, heading, 'LineWidth', 1.5)
+
 
 grid on
-legend('trajectory')
+legend('trajectory', 'heading')
 xlabel('time')
 
 
 figure('Position', [100 100 1200 450], 'Theme', 'light');   
-plot(t_straight, distance, 'LineWidth', 1.5)
+plot(t_straight, gyro_z, 'LineWidth', 1.5)
 
 grid on
-legend('distance (m)')
+legend('gyro_z')
 xlabel('time')
 
+
+figure('Position', [100 100 1200 450], 'Theme', 'light');   
+plot(t_straight, vel, 'LineWidth', 1.5)
+
+grid on
+legend('vel')
+xlabel('time')
+
+
+
+figure('Position', [100 100 1200 450], 'Theme', 'light');   
+plot(x, y, 'LineWidth', 1.5)
+
+grid on
+legend('y')
+xlabel('x')
 
 
 
@@ -90,15 +111,6 @@ legend('x (m)', 'y (m)', 'velocity right (m/s)')
 xlabel('Time (sec)')
 
 
-
-figure('Position', [100 100 1200 450], 'Theme', 'light');   
-
-plot(t_straight, heading, 'LineWidth', 1.5)
-
-grid on
-legend('heading (rad)')
-xlabel('Time (sec)')
-
 %pot to check the slip
 figure('Position', [100 100 1200 450], 'Theme', 'light');   
 
@@ -115,7 +127,7 @@ xlabel('Time (sec)')
 
 
 gyro_z = d_straight(:,13);
-gyro_z = gyro_z - mean(gyro_z(1:90));       % remove offset (robot still for the first 0.5 s)
+gyro_z = (gyro_z - mean(gyro_z(1:90)))/cosd(22);       % remove offset (robot still for the first 0.5 s)
 head_gyro = cumtrapz(t_straight, gyro_z);   % gyro heading (deg)
 state = d_straight(:,2);
 

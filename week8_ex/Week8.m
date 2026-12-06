@@ -99,12 +99,13 @@ t = out.robot.Time;
 y = out.robot.Data(:,5);    % heading
 r = out.robot.Data(:,2);    % reference
 
-k = t >= t_step;
+t_step = 1;
+k = t >= t_step & t < t_step + 1;  
 S = stepinfo(y(k), t(k) - t_step, ref_heading);
 fprintf('Rise time     = %.1f ms\n', S.RiseTime*1000)
 fprintf('Overshoot     = %.2f %%\n', S.Overshoot)
 fprintf('Settling time = %.1f ms\n', S.SettlingTime*1000)
-fprintf('SS error      = %.4f rad\n', ref_heading - y(end))
+
 
 figure(220); clf
 plot(t, y, t, r, '--'); grid on
